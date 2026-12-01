@@ -1,8 +1,299 @@
+// Фреймворк: React 18 (CDN + Babel standalone). Обрано через компонентну архітектуру,
+// декларативний рендер через чистий JavaScript (useState, map) та зручне керування похідним станом.
+
+const API_URL = 'https://api.frankfurter.dev/v1/latest?from=USD&to=EUR,PLN,GBP,JPY';
+
+// Точка входу: монтуємо головний компонент App у контейнер #root
+const rootElement = document.getElementById('root');
+const root = ReactDOM.createRoot(rootElement);
+root.render(<App />);
+
+// ==========================================
+// ГОЛОВНИЙ КОМПОНЕНТ ЗАСТОСУНКУ (КРОК 3)
+// ==========================================
+function App() {
+    const [rates, setRates] = React.useState({
+        USD: 1
+    });
+    const [rateInfo, setRateInfo] = React.useState({
+        base: '—',
+        date: '—'
+    });
+    const [isLoading, setIsLoading] = React.useState(false);
+    const [errorMessage, setErrorMessage] = React.useState('');
+    const [history, setHistory] = React.useState([]);
+
+    async function loadExchangeRates() {
+        setErrorMessage('');
+        setIsLoading(true);
+
+        try {
+            const response = await fetch(API_URL);
+
+            if (!response.ok) {
+                if (response.status === 422) {
+                    throw new Error('Перевірте код валюти');
+                }
+                throw new Error(`Помилка HTTP: ${response.status}`);
+            }
+
+            const data = await response.json();
+
+            const updatedRates = {
+                [data.base]: 1,
+                ...data.rates
+            };
+
+            setRates(updatedRates);
+            setRateInfo({
+                base: data.base,
+                date: data.date
+            });
+        } catch (error) {
+            if (error.message === 'Перевірте код валюти') {
+                setErrorMessage(error.message);
+            } else {
+                setErrorMessage('Не вдалося завантажити курси валют. Перевірте підключення до інтернету.');
+            }
+            setRates({});
+            setRateInfo({ base: '—', date: '—' });
+            console.error('Деталі помилки завантаження курсів:', error);
+        } finally {
+            setIsLoading(false);
+        }
+    }
+
+    function handleAddHistory(newRecord) {
+        setHistory((prevHistory) => [...prevHistory, newRecord]);
+    }
+
+    React.useEffect(() => {
+        loadExchangeRates();
+    }, []);
+
+    const currenciesCount = Object.keys(rates).length;
+
+return (
+        <React.Fragment>
+            <ConverterForm rates={rates} onConvert={handleAddHistory} />
+            <HistoryList history={history} />
+            <RatesList
+                rates={rates}
+                rateInfo={rateInfo}
+                isLoading={isLoading}
+                errorMessage={errorMessage}
+                onRefresh={loadExchangeRates}
+            />
+        </React.Fragment>
+    );
+}
+
+function ConverterForm({ rates, onConvert }) {
+    const [amount, setAmount] = React.useState('');
+    const [fromUnit, setFromUnit] = React.useState('USD');
+    const [toUnit, setToUnit] = React.useState('EUR');
+
+    // Похідне значення: перераховується автоматично під час кожного рендеру без окремої кнопки
+    const numericAmount = Number(amount);
+    let resultText = 'Результат: —';
+    let convertedValue = null;
+
+    if (amount !== '' && numericAmount > 0 && rates[fromUnit] && rates[toUnit]) {
+        convertedValue = calculateConversion(numericAmount, fromUnit, toUnit, rates);
+        resultText = `Результат: ${numericAmount} ${fromUnit} = ${convertedValue.toFixed(2)} ${toUnit}`;
+    }
+
+    // Валідація суми в реальному часі під час введення
+    function handleAmountChange(event) {
+        const inputElement = event.target;
+        const value = inputElement.value;
+
+        if (value !== '' && Number(value) <= 0) {
+            inputElement.setCustomValidity('Сума має бути додатною');
+        } else {
+            inputElement.setCustomValidity('');
+        }
+
+        setAmount(value);
+    }
+
+    function handleSwapUnits() {
+        const previousFrom = fromUnit;
+        setFromUnit(toUnit);
+        setToUnit(previousFrom);
+    }
+
+    function handleSubmit(event) {
+        event.preventDefault();
+
+        if (convertedValue === null) {
+            return;
+        }
+
+        const newRecord = {
+            id: Date.now(),
+            amount: numericAmount,
+            from: fromUnit,
+            to: toUnit,
+            result: Number(convertedValue.toFixed(2))
+        };
+
+        onConvert(newRecord);
+        setAmount('');
+    }
+
+    return (
+        <section>
+            <h2>Форма введення значення й одиниць</h2>
+            <form id="converter-form" onSubmit={handleSubmit}>
+                <label htmlFor="amount-input">Введіть значення:</label>
+                <input
+                    type="number"
+                    id="amount-input"
+                    name="amount"
+                    placeholder="Наприклад, 100"
+                    required
+                    min="0.01"
+                    step="any"
+                    value={amount}
+                    onChange={handleAmountChange}
+                />
+
+                <div className="converter-row">
+                    <div className="field-wrapper">
+                        <label htmlFor="from-select">З (валюта):</label>
+                        <select
+                            id="from-select"
+                            name="from"
+                            value={fromUnit}
+                            onChange={(event) => setFromUnit(event.target.value)}
+                        >
+                            <option value="USD">Долар США (USD)</option>
+                            <option value="EUR">Євро (EUR)</option>
+                            <option value="PLN">Польський злотий (PLN)</option>
+                            <option value="GBP">Фунт стерлінгів (GBP)</option>
+                            <option value="JPY">Єна (JPY)</option>
+                        </select>
+                    </div>
+
+                    <button type="button" className="btn-swap" onClick={handleSwapUnits}>
+                        ⇄
+                    </button>
+
+                    <div className="field-wrapper">
+                        <label htmlFor="to-select">В (валюта):</label>
+                        <select
+                            id="to-select"
+                            name="to"
+                            value={toUnit}
+                            onChange={(event) => setToUnit(event.target.value)}
+                        >
+                            <option value="EUR">Євро (EUR)</option>
+                            <option value="USD">Долар США (USD)</option>
+                            <option value="PLN">Польський злотий (PLN)</option>
+                            <option value="GBP">Фунт стерлінгів (GBP)</option>
+                            <option value="JPY">Єна (JPY)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <p id="conversion-result">{resultText}</p>
+                <button type="submit">Конвертувати</button>
+            </form>
+        </section>
+    );
+}
+
+function HistoryList({ history }) {
+    return (
+        <section>
+            <h2>Історія конвертацій</h2>
+            <ul id="history-list">
+                {history.map((record) => (
+                    <li key={record.id} data-result={record.result}>
+                        {record.amount} {record.from} = {record.result} {record.to}
+                    </li>
+                ))}
+            </ul>
+        </section>
+    );
+}
+
+function RatesList({ rates, rateInfo, isLoading, errorMessage, onRefresh }) {
+    const rateItems = Object.entries(rates).map(([currency, rate]) => ({
+        id: currency,
+        currency: currency,
+        rate: rate
+    }));
+
+    return (
+        <section>
+            <h2>Актуальні курси валют</h2>
+            <p id="rates-info">
+                Базова валюта: {rateInfo.base} | Дата курсу ЄЦБ: {rateInfo.date}
+            </p>
+            {isLoading && <p id="loading-status">Завантаження курсів валют...</p>}
+            {errorMessage !== '' && <p id="error-message">{errorMessage}</p>}
+            <p id="rates-count">Усього валют у списку: {rateItems.length}</p>
+            <button type="button" id="refresh-btn" onClick={onRefresh} disabled={isLoading}>
+                Оновити курси
+            </button>
+            <ul id="rates-list">
+                {rateItems.map((item) => {
+                    let itemClass = '';
+                    if (item.rate > 10) {
+                        itemClass = 'big-rate';
+                    }
+
+                    return (
+                        <li key={item.id} data-rate={item.rate} className={itemClass}>
+                            {item.currency}: {item.rate}
+                        </li>
+                    );
+                })}
+            </ul>
+        </section>
+    );
+}
+
+// ==========================================
+// ДОПОМІЖНІ ФУНКЦІЇ З ПОПЕРЕДНІХ ПРАКТИЧНИХ
+// ==========================================
+
+// Виводить у консоль загальну кількість доступних валют та курс кожної відносно USD
+function showExchangeRates(rates) {
+    const currencies = Object.keys(rates);
+    console.log(`Усього доступно валют: ${currencies.length}`);
+
+    for (const currency of currencies) {
+        console.log(`1 USD = ${rates[currency]} ${currency}`);
+    }
+}
+
+// Класифікує суму конвертації: визначає, чи перевищує вона заданий поріг
+function classifyAmount(result, threshold = 1000000) {
+    if (result > threshold) {
+        console.log(`Сума ${result} — велика сума (перевищує поріг ${threshold})`);
+    } else {
+        console.log(`Сума ${result} — звичайна сума (в межах порогу ${threshold})`);
+    }
+}
+
+// Обчислює конвертацію між двома валютами через базову валюту USD
+function calculateConversion(amount, from, to, rates) {
+    const amountInUsd = amount / rates[from];
+    return amountInUsd * rates[to];
+}
+
+/*
+// ==========================================
+// СТАРИЙ ІМПЕРАТИВНИЙ DOM-КОД (ПРАКТИКУМИ 7-9)
+// Тимчасово закоментовано для перенесення в окремі React-компоненти на Кроках 4-7
+// ==========================================
+
 let exchangeRates = {
     USD: 1
 };
-
-const API_URL = 'https://api.frankfurter.dev/v1/latest?from=USD&to=EUR,PLN,GBP,JPY';
 
 const conversionHistory = [];
 
@@ -12,7 +303,6 @@ const ratesInfo = document.querySelector('#rates-info');
 const loadingStatus = document.querySelector('#loading-status');
 const errorMessage = document.querySelector('#error-message');
 
-
 const converterForm = document.querySelector('#converter-form');
 const amountInput = document.querySelector('#amount-input');
 const fromSelect = document.querySelector('#from-select');
@@ -20,25 +310,20 @@ const toSelect = document.querySelector('#to-select');
 const historyList = document.querySelector('#history-list');
 const conversionResult = document.querySelector('#conversion-result');
 const refreshBtn = document.querySelector('#refresh-btn');
-// Видаляємо статичну заглушку з розмітки
+
 const placeholderItem = document.querySelector('#rates-list .placeholder');
 if (placeholderItem) {
     placeholderItem.remove();
 }
 
-loadExchangeRates();
-
-// Обробка відправки форми без перезавантаження сторінки, додає новий запис
-// в історію конвертацій, перемальовує список та очищає форму
 converterForm.addEventListener('submit', (event) => {
     event.preventDefault();
 
-    // Зчитання полів і приведення суми до типу Number
     const amount = Number(amountInput.value);
     const fromCurrency = fromSelect.value;
     const toCurrency = toSelect.value;
 
-    const convertedAmount = calculateConversion(amount, fromCurrency, toCurrency);
+    const convertedAmount = calculateConversion(amount, fromCurrency, toCurrency, exchangeRates);
 
     const newRecord = {
         amount: amount,
@@ -53,7 +338,6 @@ converterForm.addEventListener('submit', (event) => {
     converterForm.reset();
 });
 
-// Миттєво перераховує результат конвертації при зміні початкової або цільової валюти
 fromSelect.addEventListener('change', updateInstantResult);
 toSelect.addEventListener('change', updateInstantResult);
 
@@ -63,7 +347,6 @@ if (refreshBtn) {
     });
 }
 
-// Валідація суми в реальному часі під час введення: блокує нуль або від'ємні числа
 amountInput.addEventListener('input', () => {
     if (amountInput.value !== '' && Number(amountInput.value) <= 0) {
         amountInput.setCustomValidity('Сума має бути додатною');
@@ -71,7 +354,6 @@ amountInput.addEventListener('input', () => {
         amountInput.setCustomValidity('');
     }
 });
-
 
 function showLoading(isLoading) {
     if (loadingStatus) {
@@ -97,49 +379,6 @@ function showError(message) {
     }
 }
 
-// Завантажує актуальні курси валют із Frankfurter API (https://api.frankfurter.dev)
-async function loadExchangeRates() {
-    showError('');
-    showLoading(true);
-
-    try {
-        const response = await fetch(API_URL);
-
-        if (!response.ok) {
-            if (response.status === 422) {
-                throw new Error('Перевірте код валюти');
-            }
-            throw new Error(`Помилка HTTP: ${response.status}`);
-        }
-
-        const data = await response.json();
-
-        exchangeRates = {
-            [data.base]: 1,
-            ...data.rates
-        };
-
-        renderRates(exchangeRates);
-
-        if (ratesInfo) {
-            ratesInfo.textContent = `Базова валюта: ${data.base} | Дата курсу ЄЦБ: ${data.date}`;
-        }
-
-        updateInstantResult();
-    } catch (error) {
-        if (error.message === 'Перевірте код валюти') {
-            showError(error.message);
-        } else {
-            showError('Не вдалося завантажити курси валют. Перевірте підключення до інтернету.');
-        }
-        console.error('Деталі помилки завантаження курсів:', error);
-    } finally {
-        showLoading(false);
-    }
-}
-
-// Рендерить список актуальних курсів валют у DOM, додає data-атрибути,
-// умовний клас для високих курсів і оновлює загальний лічильник валют
 function renderRates(rates) {
     listContainer.innerHTML = '';
 
@@ -162,31 +401,6 @@ function renderRates(rates) {
     }
 }
 
-// Виводить у консоль загальну кількість доступних валют та курс кожної відносно USD
-function showExchangeRates(rates) {
-    const currencies = Object.keys(rates);
-    console.log(`Усього доступно валют: ${currencies.length}`);
-
-    for (const currency of currencies) {
-        console.log(`1 USD = ${rates[currency]} ${currency}`);
-    }
-}
-
-// Класифікує суму конвертації: визначає, чи перевищує вона заданий поріг
-function classifyAmount(result, threshold = 1000000) {
-    if (result > threshold) {
-        console.log(`Сума ${result} — велика сума (перевищує поріг ${threshold})`);
-    } else {
-        console.log(`Сума ${result} — звичайна сума (в межах порогу ${threshold})`);
-    }
-}
-
-function calculateConversion(amount, from, to) {
-    const amountInUsd = amount / exchangeRates[from];
-    return amountInUsd * exchangeRates[to];
-}
-
-// Рендерить список історії конвертацій у DOM
 function renderHistory(history) {
     historyList.innerHTML = '';
 
@@ -199,7 +413,6 @@ function renderHistory(history) {
     }
 }
 
-// Перерахунок суми при зміні валюти без сабміту форми
 function updateInstantResult() {
     const amount = Number(amountInput.value);
 
@@ -210,7 +423,8 @@ function updateInstantResult() {
 
     const fromCurrency = fromSelect.value;
     const toCurrency = toSelect.value;
-    const result = calculateConversion(amount, fromCurrency, toCurrency);
+    const result = calculateConversion(amount, fromCurrency, toCurrency, exchangeRates);
 
     conversionResult.textContent = `Результат: ${amount} ${fromCurrency} = ${result.toFixed(2)} ${toCurrency}`;
 }
+*/
