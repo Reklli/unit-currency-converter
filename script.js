@@ -22,7 +22,6 @@ function App() {
     const [isLoading, setIsLoading] = React.useState(false);
     const [errorMessage, setErrorMessage] = React.useState('');
     const [history, setHistory] = React.useState([]);
-
     async function loadExchangeRates() {
         setErrorMessage('');
         setIsLoading(true);
@@ -63,13 +62,23 @@ function App() {
         }
     }
 
-    function handleAddHistory(newRecord) {
-        setHistory((prevHistory) => [...prevHistory, newRecord]);
-    }
-
     React.useEffect(() => {
         loadExchangeRates();
+
+        async function initHistory() {
+            await migrateFromLocalStorage();
+            const recentItems = await loadRecentHistoryFromDB();
+            setHistory(recentItems);
+        }
+
+        initHistory();
     }, []);
+
+    async function handleAddHistory(newRecord) {
+        await addItem(newRecord);
+        const recentItems = await loadRecentHistoryFromDB();
+        setHistory(recentItems);
+    }
 
     const currenciesCount = Object.keys(rates).length;
 
@@ -123,6 +132,7 @@ function ConverterForm({ rates, onConvert }) {
         setToUnit(previousFrom);
     }
 
+    // { id: number, from: string, to: string, amount: number, result: number, timestamp: number }
     function handleSubmit(event) {
         event.preventDefault();
 
@@ -130,17 +140,20 @@ function ConverterForm({ rates, onConvert }) {
             return;
         }
 
+    const now = Date.now();
+
         const newRecord = {
-            id: Date.now(),
-            amount: numericAmount,
             from: fromUnit,
             to: toUnit,
-            result: Number(convertedValue.toFixed(2))
+            amount: numericAmount,
+            result: Number(convertedValue.toFixed(2)),
+            timestamp: now
         };
 
         onConvert(newRecord);
         setAmount('');
     }
+
 
     return (
         <section>
@@ -259,6 +272,149 @@ function RatesList({ rates, rateInfo, isLoading, errorMessage, onRefresh }) {
 // ==========================================
 // ДОПОМІЖНІ ФУНКЦІЇ З ПОПЕРЕДНІХ ПРАКТИЧНИХ
 // ==========================================
+
+const STORAGE_KEY = 'currencyConverterHistory';
+const DB_NAME = 'CurrencyConverterDB';
+const DB_VERSION = 1;
+const STORE_NAME = 'history';
+
+function openDB() {
+    return new Promise((resolve, reject) => {
+        const request = indexedDB.open(DB_NAME, DB_VERSION);
+
+        request.onupgradeneeded = (event) => {
+            const db = event.target.result;
+            if (!db.objectStoreNames.contains(STORE_NAME)) {
+                db.createObjectStore(STORE_NAME, {
+                    keyPath: 'id',
+                    autoIncrement: true
+                });
+            }
+        };
+
+        request.onsuccess = () => {
+            resolve(request.result);
+        };
+
+        request.onerror = () => {
+            reject(request.error);
+        };
+    });
+}
+
+// Додає новий запис (якщо не вказано id) або оновлює наявний запис у IndexedDB
+async function addItem(item) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        const request = store.put(item);
+
+        let savedId = null;
+        request.onsuccess = () => {
+            savedId = request.result;
+        };
+
+        tx.oncomplete = () => {
+            resolve(savedId);
+        };
+
+        tx.onerror = () => {
+            reject(tx.error);
+        };
+    });
+}
+
+// Зчитує всі записи історії конвертацій із IndexedDB
+async function getAllItems() {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const store = tx.objectStore(STORE_NAME);
+        const request = store.getAll();
+
+        request.onsuccess = () => {
+            resolve(request.result);
+        };
+
+        request.onerror = () => {
+            reject(request.error);
+        };
+    });
+}
+
+// Видаляє запис із IndexedDB за його унікальним ключем id
+async function deleteItem(id) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        store.delete(id);
+
+        tx.oncomplete = () => {
+            resolve();
+        };
+
+        tx.onerror = () => {
+            reject(tx.error);
+        };
+    });
+}
+
+
+const MIGRATION_FLAG_KEY = 'currencyConverterMigrated';
+
+// Одноразово переносить накопичені дані з localStorage у IndexedDB при першому запуску
+async function migrateFromLocalStorage() {
+    const isAlreadyMigrated = localStorage.getItem(MIGRATION_FLAG_KEY) === 'true';
+    if (isAlreadyMigrated) {
+        return;
+    }
+
+    const existingItems = await getAllItems();
+    const legacyItems = loadFromLocalStorage();
+
+    if (existingItems.length === 0 && legacyItems.length > 0) {
+        for (const item of legacyItems) {
+            const recordWithoutId = {
+                from: item.from,
+                to: item.to,
+                amount: item.amount,
+                result: item.result,
+                timestamp: item.timestamp || Date.now()
+            };
+            await addItem(recordWithoutId);
+        }
+    }
+
+    localStorage.setItem(MIGRATION_FLAG_KEY, 'true');
+}
+
+// Завантажує історію з IndexedDB, сортує за часом (нові зверху) і повертає останні 10 записів
+async function loadRecentHistoryFromDB() {
+    const allItems = await getAllItems();
+    const sortedItems = [...allItems].sort((a, b) => b.timestamp - a.timestamp);
+    return sortedItems.slice(0, 10);
+}
+
+// Зберігає масив записів історії конвертацій у localStorage у вигляді JSON-рядка
+function saveToLocalStorage(items) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+}
+
+// Зчитує масив записів із localStorage та захищає застосунок від помилок пошкодженого JSON
+function loadFromLocalStorage() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) {
+            return [];
+        }
+        return JSON.parse(raw);
+    } catch (error) {
+        console.error('Пошкоджені дані в localStorage:', error);
+        return [];
+    }
+}
 
 // Виводить у консоль загальну кількість доступних валют та курс кожної відносно USD
 function showExchangeRates(rates) {
