@@ -123,6 +123,14 @@ button:hover {
     background-color: #1d375e; /* темніший відтінок синього при наведенні для кращого контрасту */
 }
 
+.chart-replay-btn {
+    width: auto;
+    margin-top: 8px;
+    padding: 6px 20px;
+    font-size: 0.9rem;
+    margin-left: 300px;
+}
+
 footer {
     font-size: 0.875rem; /* трохи менший шрифт для футера */
     padding: 20px; 

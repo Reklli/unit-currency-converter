@@ -22,6 +22,8 @@ function App() {
     const [isLoading, setIsLoading] = React.useState(false);
     const [errorMessage, setErrorMessage] = React.useState('');
     const [history, setHistory] = React.useState([]);
+    const [dbErrorMessage, setDbErrorMessage] = React.useState('');
+
     async function loadExchangeRates() {
         setErrorMessage('');
         setIsLoading(true);
@@ -62,30 +64,45 @@ function App() {
         }
     }
 
+    // Завантаження курсів валют та ініціалізація історії з IndexedDB при першому рендері
     React.useEffect(() => {
         loadExchangeRates();
 
         async function initHistory() {
-            await migrateFromLocalStorage();
-            const recentItems = await loadRecentHistoryFromDB();
-            setHistory(recentItems);
+            try {
+                setDbErrorMessage('');
+                await migrateFromLocalStorage();
+                const recentItems = await loadRecentHistoryFromDB();
+                setHistory(recentItems);
+            } catch (error) {
+                console.error('Помилка відкриття IndexedDB:', error);
+                setDbErrorMessage(
+                    'Локальна база даних IndexedDB недоступна (можливо, увімкнено приватний режим). Історія не зберігатиметься.'
+                );
+            }
         }
 
         initHistory();
     }, []);
 
+    // Зберігає нову конвертацію в IndexedDB та оновлює список на екрані з бази
     async function handleAddHistory(newRecord) {
-        await addItem(newRecord);
-        const recentItems = await loadRecentHistoryFromDB();
-        setHistory(recentItems);
+        try {
+            setDbErrorMessage('');
+            await addItem(newRecord);
+            const recentItems = await loadRecentHistoryFromDB();
+            setHistory(recentItems);
+        } catch (error) {
+            console.error('Помилка запису в IndexedDB:', error);
+            setDbErrorMessage('Не вдалося зберегти конвертацію в локальну базу даних IndexedDB.');
+        }
     }
-
-    const currenciesCount = Object.keys(rates).length;
 
 return (
         <React.Fragment>
             <ConverterForm rates={rates} onConvert={handleAddHistory} />
-            <HistoryList history={history} />
+            <HistoryList history={history} dbErrorMessage={dbErrorMessage} />
+            <HistoryChart history={history} />
             <RatesList
                 rates={rates}
                 rateInfo={rateInfo}
@@ -217,10 +234,16 @@ function ConverterForm({ rates, onConvert }) {
     );
 }
 
-function HistoryList({ history }) {
+function HistoryList({ history, dbErrorMessage }) {
+    let errorBlock = null;
+    if (dbErrorMessage) {
+        errorBlock = <p role="alert">{dbErrorMessage}</p>;
+    }
+
     return (
         <section>
             <h2>Історія конвертацій</h2>
+            {errorBlock}
             <ul id="history-list">
                 {history.map((record) => (
                     <li key={record.id} data-result={record.result}>
@@ -229,6 +252,67 @@ function HistoryList({ history }) {
                 ))}
             </ul>
         </section>
+    );
+}
+
+// Компонент міні-графіка історії конвертацій на Canvas API (Варіант №6)
+function HistoryChart({ history }) {
+    const canvasRef = React.useRef(null);
+    const [replayCount, setReplayCount] = React.useState(0);
+
+React.useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) {
+            return;
+        }
+
+        const ctx = canvas.getContext('2d');
+        let progress = 0;
+        let animationFrameId = null;
+
+        function animate() {
+            progress = progress + 0.03;
+            if (progress > 1) {
+                progress = 1;
+            }
+
+            drawHistoryChart(ctx, canvas.width, canvas.height, history, progress);
+
+            if (progress < 1) {
+                animationFrameId = requestAnimationFrame(animate);
+            }
+        }
+
+        animationFrameId = requestAnimationFrame(animate);
+
+        return () => {
+            if (animationFrameId !== null) {
+                cancelAnimationFrame(animationFrameId);
+            }
+        };
+    }, [history, replayCount]);
+
+    function handleReplay() {
+        setReplayCount((prevCount) => prevCount + 1);
+    }
+
+    return (
+        <div className="chart-wrapper">
+            <h3>Динаміка останніх результатів</h3>
+            <canvas ref={canvasRef} id="history-chart" width="500" height="180">
+                Ваш браузер не підтримує елемент Canvas.
+            </canvas>
+            <div>
+                <button
+                    type="button"
+                    className="chart-replay-btn"
+                    onClick={handleReplay}
+                    disabled={history.length === 0}
+                >
+                    Повторити анімацію
+                </button>
+            </div>
+        </div>
     );
 }
 
@@ -269,8 +353,9 @@ function RatesList({ rates, rateInfo, isLoading, errorMessage, onRefresh }) {
     );
 }
 
+
 // ==========================================
-// ДОПОМІЖНІ ФУНКЦІЇ З ПОПЕРЕДНІХ ПРАКТИЧНИХ
+// ДОПОМІЖНІ ФУНКЦІЇ
 // ==========================================
 
 const STORAGE_KEY = 'currencyConverterHistory';
@@ -396,6 +481,107 @@ async function loadRecentHistoryFromDB() {
     const sortedItems = [...allItems].sort((a, b) => b.timestamp - a.timestamp);
     return sortedItems.slice(0, 10);
 }
+
+// Будує лінійний графік результатів конвертацій на Canvas за реальними даними історії
+function drawHistoryChart(ctx, width, height, items, progress = 1) {
+    ctx.clearRect(0, 0, width, height);
+
+    if (!items || items.length === 0) {
+        ctx.fillStyle = '#666666';
+        ctx.font = '14px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Немає даних для побудови графіка', width / 2, height / 2);
+        return;
+    }
+
+    const orderedItems = [...items].reverse();
+    const paddingLeft = 45;
+    const paddingRight = 35;
+    const paddingTop = 28;
+    const paddingBottom = 28;
+
+    const plotWidth = width - paddingLeft - paddingRight;
+    const plotHeight = height - paddingTop - paddingBottom;
+
+    // Малюємо базові координатні осі
+    ctx.strokeStyle = '#cccccc';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(paddingLeft, paddingTop);
+    ctx.lineTo(paddingLeft, height - paddingBottom);
+    ctx.lineTo(width - paddingRight, height - paddingBottom);
+    ctx.stroke();
+
+    const values = orderedItems.map((item) => item.result);
+    const minVal = Math.min(...values);
+    const maxVal = Math.max(...values);
+    const valueRange = maxVal - minVal;
+
+    // Обчислюємо координати (x, y) для кожного запису
+    const points = orderedItems.map((item, index) => {
+        let x = paddingLeft + plotWidth / 2;
+        if (orderedItems.length > 1) {
+            x = paddingLeft + (index / (orderedItems.length - 1)) * plotWidth;
+        }
+
+        let normalizedY = 0.5;
+        if (valueRange > 0) {
+            normalizedY = (item.result - minVal) / valueRange;
+        }
+
+        const y = height - paddingBottom - normalizedY * plotHeight;
+        return { x, y, record: item };
+    });
+
+    // Малюємо ламану лінію пропорційно поточному прогресу анімації
+    if (points.length > 1) {
+        const totalSegments = points.length - 1;
+        const currentPosition = progress * totalSegments;
+        const fullSegments = Math.floor(currentPosition);
+        const segmentRemainder = currentPosition - fullSegments;
+
+        ctx.strokeStyle = '#2f7d32';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(points[0].x, points[0].y);
+
+        for (let i = 1; i <= fullSegments && i < points.length; i++) {
+            ctx.lineTo(points[i].x, points[i].y);
+        }
+
+        if (fullSegments < totalSegments) {
+            const startPoint = points[fullSegments];
+            const endPoint = points[fullSegments + 1];
+            const partialX = startPoint.x + (endPoint.x - startPoint.x) * segmentRemainder;
+            const partialY = startPoint.y + (endPoint.y - startPoint.y) * segmentRemainder;
+            ctx.lineTo(partialX, partialY);
+        }
+
+        ctx.stroke();
+    }
+
+    // Малюємо точки та підписи для тих вузлів, до яких уже дійшла лінія
+    points.forEach((point, index) => {
+        let pointThreshold = 0;
+        if (points.length > 1) {
+            pointThreshold = index / (points.length - 1);
+        }
+
+        if (progress >= pointThreshold) {
+            ctx.fillStyle = '#1b5e20';
+            ctx.beginPath();
+            ctx.arc(point.x, point.y, 4, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#222222';
+            ctx.font = '11px sans-serif';
+            ctx.textAlign = 'center';
+            const label = `${point.record.result} ${point.record.to}`;
+            ctx.fillText(label, point.x, point.y - 10);
+        }
+    });
+}
+
 
 // Зберігає масив записів історії конвертацій у localStorage у вигляді JSON-рядка
 function saveToLocalStorage(items) {
