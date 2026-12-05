@@ -8,43 +8,14 @@
 </head>
 <body>
     <header>
-        <h1>Конвертер валют і одиниць</h1>
+        <h1>Конвертер валют</h1>
+        <nav class="spa-nav">
+            <a href="#/" data-link>Конвертер</a>
+            <a href="#/history" data-link>Історія конвертацій</a>
+        </nav>
     </header>
 
-<main>
-        <section>
-            <h2>Виберіть тип конвертації</h2>
-            <form action="#">
-                <input type="radio" id="type-currency" name="conversion-type" value="currency" checked>
-                <label for="type-currency">Валюта</label>
-
-                <input type="radio" id="type-length" name="conversion-type" value="length">
-                <label for="type-length">Довжина</label>
-
-                <input type="radio" id="type-weight" name="conversion-type" value="weight">
-                <label for="type-weight">Вага</label>
-            </form>
-        </section>
-
-        <!-- Динамічні секції форми, історії та списку курсів перенесено в React-компоненти (#root)
-        <section>
-            <h2>Форма введення значення й одиниць</h2>
-            ...
-        </section>
-
-        <section>
-            <h2>Історія конвертацій</h2>
-            <ul id="history-list"></ul>
-        </section>
-
-        <section>
-            <h2>Актуальні курси валют</h2>
-            ...
-        </section>
-        -->
-
-        <div id="root"></div>
-    </main>
+    <main id="app"></main>
 
     <footer>
         <p>Примітка: використовується орієнтовний курс валют.</p>

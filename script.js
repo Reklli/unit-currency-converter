@@ -4,7 +4,7 @@
 const API_URL = 'https://api.frankfurter.dev/v1/latest?from=USD&to=EUR,PLN,GBP,JPY';
 
 // Точка входу: монтуємо головний компонент App у контейнер #root
-const rootElement = document.getElementById('root');
+const rootElement = document.getElementById('app');
 const root = ReactDOM.createRoot(rootElement);
 root.render(<App />);
 
@@ -23,6 +23,9 @@ function App() {
     const [errorMessage, setErrorMessage] = React.useState('');
     const [history, setHistory] = React.useState([]);
     const [dbErrorMessage, setDbErrorMessage] = React.useState('');
+    const [currentPath, setCurrentPath] = React.useState(() => {
+        return window.location.hash.slice(1) || '/';
+    });
 
     async function loadExchangeRates() {
         setErrorMessage('');
@@ -98,20 +101,73 @@ function App() {
         }
     }
 
-return (
-        <React.Fragment>
-            <ConverterForm rates={rates} onConvert={handleAddHistory} />
-            <HistoryList history={history} dbErrorMessage={dbErrorMessage} />
-            <HistoryChart history={history} />
-            <RatesList
-                rates={rates}
-                rateInfo={rateInfo}
-                isLoading={isLoading}
-                errorMessage={errorMessage}
-                onRefresh={loadExchangeRates}
-            />
-        </React.Fragment>
-    );
+    // Програмна навігація: оновлює hash у адресному рядку та стан поточного шляху
+    function navigate(path) {
+        window.location.hash = path;
+        setCurrentPath(path);
+    }
+
+    // Перехоплює кліки по всіх внутрішніх посиланнях із атрибутом data-link
+    React.useEffect(() => {
+        function handleLinkClick(event) {
+            const link = event.target.closest('a[data-link]');
+            if (!link) {
+                return;
+            }
+
+            event.preventDefault();
+            const rawHref = link.getAttribute('href') || '#/';
+            const targetPath = rawHref.startsWith('#') ? rawHref.slice(1) : rawHref;
+            navigate(targetPath || '/');
+        }
+
+        document.addEventListener('click', handleLinkClick);
+
+        return () => {
+            document.removeEventListener('click', handleLinkClick);
+        };
+    }, []);
+
+    // Відстежує зміну hash у адресному рядку (кнопки браузера «Назад» / «Вперед» та ручне введення URL)
+    React.useEffect(() => {
+        function handleHashChange() {
+            const updatedPath = window.location.hash.slice(1) || '/';
+            setCurrentPath(updatedPath);
+        }
+
+        window.addEventListener('hashchange', handleHashChange);
+
+        return () => {
+            window.removeEventListener('hashchange', handleHashChange);
+        };
+    }, []);
+
+const matched = matchRoute(currentPath);
+
+    let pageContent = null;
+    if (matched) {
+        pageContent = matched.view({
+            rates: rates,
+            rateInfo: rateInfo,
+            isLoading: isLoading,
+            errorMessage: errorMessage,
+            onRefresh: loadExchangeRates,
+            onConvert: handleAddHistory,
+            history: history,
+            dbErrorMessage: dbErrorMessage,
+            params: matched.params
+        });
+    } else {
+        pageContent = (
+            <section>
+                <h2>404 — Сторінку не знайдено</h2>
+                <p>Запитаний маршрут не існує.</p>
+                <a href="#/" data-link>На головну</a>
+            </section>
+        );
+    }
+
+    return pageContent;
 }
 
 function ConverterForm({ rates, onConvert }) {
@@ -246,9 +302,11 @@ function HistoryList({ history, dbErrorMessage }) {
             {errorBlock}
             <ul id="history-list">
                 {history.map((record) => (
-                    <li key={record.id} data-result={record.result}>
+                <li key={record.id} data-result={record.result}>
+                    <a href={'#/history/' + record.id} data-link>
                         {record.amount} {record.from} = {record.result} {record.to}
-                    </li>
+                    </a>
+                </li>
                 ))}
             </ul>
         </section>
@@ -316,6 +374,48 @@ React.useEffect(() => {
     );
 }
 
+// Компонент перегляду деталей однієї операції конвертації за її id
+function HistoryDetail({ recordId, history, dbErrorMessage }) {
+    if (dbErrorMessage) {
+        return (
+            <section>
+                <h2>Деталі операції</h2>
+                <p role="alert">{dbErrorMessage}</p>
+                <a href="#/history" data-link>← Повернутися до історії</a>
+            </section>
+        );
+    }
+
+    const numericId = Number(recordId);
+    const record = history.find((item) => item.id === numericId);
+
+    if (!record) {
+        return (
+            <section>
+                <h2>Операцію №{recordId} не знайдено</h2>
+                <p>Можливо, запис було видалено або такого ідентифікатора не існує.</p>
+                <a href="#/history" data-link>← Повернутися до історії</a>
+            </section>
+        );
+    }
+
+    const formattedDate = new Date(record.timestamp).toLocaleString('uk-UA');
+
+    return (
+        <section>
+            <h2>Деталі операції #{record.id}</h2>
+            <ul>
+                <li><strong>Вихідна валюта (from):</strong> {record.from}</li>
+                <li><strong>Цільова валюта (to):</strong> {record.to}</li>
+                <li><strong>Сума (amount):</strong> {record.amount} {record.from}</li>
+                <li><strong>Результат (result):</strong> {record.result} {record.to}</li>
+                <li><strong>Дата та час (timestamp):</strong> {formattedDate}</li>
+            </ul>
+            <a href="#/history" data-link>← Повернутися до історії</a>
+        </section>
+    );
+}
+
 function RatesList({ rates, rateInfo, isLoading, errorMessage, onRefresh }) {
     const rateItems = Object.entries(rates).map(([currency, rate]) => ({
         id: currency,
@@ -352,7 +452,6 @@ function RatesList({ rates, rateInfo, isLoading, errorMessage, onRefresh }) {
         </section>
     );
 }
-
 
 // ==========================================
 // ДОПОМІЖНІ ФУНКЦІЇ
@@ -580,6 +679,103 @@ function drawHistoryChart(ctx, width, height, items, progress = 1) {
             ctx.fillText(label, point.x, point.y - 10);
         }
     });
+}
+
+
+// View 1: Головна сторінка — вибір типу, форма конвертації та таблиця курсів валют ('/')
+function renderConverterView(context) {
+    return (
+        <React.Fragment>
+            <section>
+                <h2>Виберіть тип конвертації</h2>
+                <form action="#">
+                    <input type="radio" id="type-currency" name="conversion-type" value="currency" defaultChecked />
+                    <label htmlFor="type-currency">Валюта</label>
+
+                    <input type="radio" id="type-length" name="conversion-type" value="length" />
+                    <label htmlFor="type-length">Довжина</label>
+
+                    <input type="radio" id="type-weight" name="conversion-type" value="weight" />
+                    <label htmlFor="type-weight">Вага</label>
+                </form>
+            </section>
+
+            <ConverterForm rates={context.rates} onConvert={context.onConvert} />
+            <RatesList
+                rates={context.rates}
+                rateInfo={context.rateInfo}
+                isLoading={context.isLoading}
+                errorMessage={context.errorMessage}
+                onRefresh={context.onRefresh}
+            />
+        </React.Fragment>
+    );
+}
+// View 2: Сторінка історії — список операцій з IndexedDB та Canvas-графік ('/history')
+function renderHistoryView(context) {
+    return (
+        <React.Fragment>
+            <HistoryList history={context.history} dbErrorMessage={context.dbErrorMessage} />
+            <HistoryChart history={context.history} />
+        </React.Fragment>
+    );
+}
+
+// View 3: Сторінка деталей однієї операції за її ключем id ('/history/:id')
+function renderHistoryDetailView(context) {
+    return (
+        <HistoryDetail
+            recordId={context.params.id}
+            history={context.history}
+            dbErrorMessage={context.dbErrorMessage}
+        />
+    );
+}
+
+// Таблиця маршрутів SPA для конвертера валют (Варіант №6):
+// '/' — головна форма конвертації та курси валют
+// '/history' — список останніх конвертацій з IndexedDB та Canvas-графік
+// '/history/:id' — сторінка деталей конкретної операції за її ідентифікатором
+const routes = [
+    { path: '/', view: renderConverterView },
+    { path: '/history', view: renderHistoryView },
+    { path: '/history/:id', view: renderHistoryDetailView }
+];
+
+
+// Зіставляє поточний шлях із таблицею маршрутів і витягує динамічні параметри (наприклад, :id)
+function matchRoute(path) {
+    const pathParts = path.split('/').filter(Boolean);
+
+    for (const route of routes) {
+        const routeParts = route.path.split('/').filter(Boolean);
+
+        if (routeParts.length !== pathParts.length) {
+            continue;
+        }
+
+        const params = {};
+        let isMatch = true;
+
+        for (let i = 0; i < routeParts.length; i++) {
+            const routePart = routeParts[i];
+            const pathPart = pathParts[i];
+
+            if (routePart.startsWith(':')) {
+                const paramName = routePart.slice(1);
+                params[paramName] = pathPart;
+            } else if (routePart !== pathPart) {
+                isMatch = false;
+                break;
+            }
+        }
+
+        if (isMatch) {
+            return { view: route.view, params };
+        }
+    }
+
+    return null;
 }
 
 
